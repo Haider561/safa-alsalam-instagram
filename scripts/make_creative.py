@@ -47,7 +47,17 @@ def font(name, size, weight=None):
     return f
 
 
+_CACHE = {}
+
+
 def fetch(url):
+    if url in _CACHE:
+        return _CACHE[url].copy()
+    _CACHE[url] = _fetch(url)
+    return _CACHE[url].copy()
+
+
+def _fetch(url):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return Image.open(io.BytesIO(r.read())).convert("RGB")
@@ -155,6 +165,7 @@ def product_slide(s, W, H):
     if s.get("subline"):
         centered(d, y + 4, s["subline"].upper(), font("Montserrat.ttf", 26, 500), GOLD, W)
     footer(d, W, H, CREAM, GOLD)
+    extras(d, s, W, H, CREAM, GOLD)
     return base.convert("RGB")
 
 
@@ -181,14 +192,155 @@ def text_slide(s, W, H):
     for p in paras:
         y = centered(d, y, p, f_body, fg, W, 1.45) + 18
     footer(d, W, H, fg, GOLD)
+    extras(d, s, W, H, fg, GOLD)
     return img
+
+
+def accent_from(photo):
+    """Pick a rich mid-tone colour from the photo, used for small accents."""
+    small = photo.resize((60, 80)).convert("RGB")
+    best, score = GOLD, -1
+    for c in list(small.getdata()):
+        mx, mn = max(c), min(c)
+        sat = (mx - mn) / (mx + 1)
+        if 70 < mx < 250 and sat > 0.35 and sat * mx > score:
+            best, score = c, sat * mx
+    # brighten so it reads on dark backgrounds
+    f = 230 / max(best)
+    return tuple(min(255, int(v * f)) for v in best) if score > 0 else GOLD
+
+
+def pill(draw, x, y, text, fnt, fg, outline, anchor_right=False):
+    w = draw.textlength(text, font=fnt)
+    pad = 22
+    box_w, box_h = w + pad * 2, fnt.size + 24
+    if anchor_right:
+        x = x - box_w
+    draw.rounded_rectangle([x, y, x + box_w, y + box_h], radius=box_h // 2, outline=outline, width=2)
+    draw.text((x + pad, y + 10), text, font=fnt, fill=fg)
+
+
+def extras(d, s, W, H, fg, accent):
+    f = font("Montserrat.ttf", 24, 600)
+    if s.get("swipe"):
+        pill(d, W - 70, H - 200, "SWIPE  →", f, fg, accent, anchor_right=True)
+    if s.get("save"):
+        pill(d, 70, H - 200, "SAVE FOR LATER", f, fg, accent)
+
+
+def place_photo(photo, W, H, top_share):
+    """Blurred backdrop from the photo, with the sharp photo in the lower part of the frame."""
+    bg = cover(photo, W, H).filter(ImageFilter.GaussianBlur(40))
+    bg = Image.blend(bg, Image.new("RGB", (W, H), (0, 0, 0)), 0.35).convert("RGBA")
+    ph = H - int(H * top_share)
+    scale = ph / photo.height
+    pw = round(photo.width * scale)
+    if pw > W:
+        scale = W / photo.width
+        pw, ph = W, round(photo.height * scale)
+    shot = photo.resize((pw, ph), Image.LANCZOS).convert("RGBA")
+    shot.putalpha(feather_mask(pw, ph, max(1, pw // 7), max(1, ph // 6)))
+    bg.alpha_composite(shot, ((W - pw) // 2, H - ph))
+    return bg
+
+
+def cover_slide(s, W, H):
+    """Hook-first cover: large hook headline above the product photo."""
+    photo = fetch(s["photo"])
+    acc = s.get("accent") and tuple(s["accent"]) or accent_from(photo)
+    base = place_photo(photo, W, H, 0.33)
+    base.alpha_composite(gradient(W, int(H * 0.42), 220, 0), (0, 0))
+    base.alpha_composite(gradient(W, int(H * 0.25), 0, 210), (0, H - int(H * 0.25)))
+    d = ImageDraw.Draw(base)
+    y = 80
+    if s.get("kicker"):
+        y = centered(d, y, spaced(s["kicker"].upper()), font("Montserrat.ttf", 26, 600), acc, W) + 18
+    f_head = font("Playfair.ttf", 88 if len(s["headline"]) < 26 else 76, 700)
+    y = centered(d, y, wrap(d, s["headline"], f_head, W - 140), f_head, CREAM, W, 1.08) + 12
+    if s.get("subline"):
+        centered(d, y, s["subline"], font("Playfair-Italic.ttf", 38, 400), CREAM, W)
+    footer(d, W, H, CREAM, acc)
+    extras(d, s, W, H, CREAM, acc)
+    return base.convert("RGB")
+
+
+def editorial_slide(s, W, H):
+    """Magazine layout: photo on top, solid panel below with headline and a short line."""
+    photo = fetch(s["photo"])
+    acc = s.get("accent") and tuple(s["accent"]) or accent_from(photo)
+    dark = s.get("theme", "dark") == "dark"
+    bg, fg = (INK, CREAM) if dark else (CREAM, INK)
+    img = Image.new("RGB", (W, H), bg)
+    ph = int(H * 0.62)
+    img.paste(place_photo(photo, W, ph, 0.03).convert("RGB"), (0, 0))
+    d = ImageDraw.Draw(img)
+    d.rectangle([0, ph, W, ph + 6], fill=acc)
+    y = ph + 50
+    if s.get("kicker"):
+        d.text((80, y), spaced(s["kicker"].upper()), font=font("Montserrat.ttf", 24, 600), fill=acc)
+        y += 50
+    f_head = font("Playfair.ttf", 76, 600)
+    for line in wrap(d, s["headline"], f_head, W - 160):
+        d.text((80, y), line, font=f_head, fill=fg)
+        y += int(76 * 1.12)
+    if s.get("body"):
+        y += 12
+        f_body = font("Montserrat.ttf", 30, 400)
+        for line in wrap(d, s["body"], f_body, W - 160):
+            d.text((80, y), line, font=f_body, fill=fg)
+            y += 44
+    f_s = font("Montserrat.ttf", 22, 600)
+    d.text((80, H - 70), spaced(BRAND), font=f_s, fill=fg)
+    tw = d.textlength(SITE, font=f_s)
+    d.text((W - 80 - tw, H - 70), SITE, font=f_s, fill=acc)
+    if s.get("index"):
+        t = s["index"]
+        tw = d.textlength(t, font=f_s)
+        d.text((W - 80 - tw, ph + 56), t, font=f_s, fill=fg)
+    return img
+
+
+def grid_slide(s, W, H):
+    """2x2 grid of real product photos with a headline: covers and 'shop the edit' slides."""
+    dark = s.get("theme", "dark") == "dark"
+    bg, fg = (INK, CREAM) if dark else (CREAM, INK)
+    img = Image.new("RGB", (W, H), bg)
+    d = ImageDraw.Draw(img)
+    y = 80
+    if s.get("kicker"):
+        y = centered(d, y, spaced(s["kicker"].upper()), font("Montserrat.ttf", 24, 600), GOLD, W) + 16
+    f_head = font("Playfair.ttf", 76, 700)
+    y = centered(d, y, wrap(d, s["headline"], f_head, W - 140), f_head, fg, W, 1.1) + 24
+    gap, m = 14, 60
+    cw = (W - 2 * m - gap) // 2
+    ch = min(int(cw * 1.2), (H - y - 190 - gap) // 2)
+    f_n = font("Montserrat.ttf", 22, 600)
+    for i, item in enumerate(s["items"][:4]):
+        x0 = m + (i % 2) * (cw + gap)
+        y0 = y + (i // 2) * (ch + gap)
+        img.paste(cover(fetch(item["photo"]), cw, ch, 0.55), (x0, y0))
+        lay = Image.new("RGBA", (cw, 56), (0, 0, 0, 150))
+        img.paste(lay, (x0, y0 + ch - 56), lay)
+        t = item["name"].upper()
+        tw = d.textlength(t, font=f_n)
+        d.text((x0 + (cw - tw) / 2, y0 + ch - 44), t, font=f_n, fill=CREAM)
+    if s.get("body"):
+        centered(d, H - 175, s["body"], font("Montserrat.ttf", 28, 500), GOLD, W)
+    f_s = font("Montserrat.ttf", 22, 600)
+    centered(d, H - 105, spaced(BRAND), f_s, fg, W)
+    centered(d, H - 70, SITE, font("Montserrat.ttf", 20, 400), GOLD, W)
+    extras(d, s, W, H, fg, GOLD)
+    return img
+
 
 
 def main(path):
     specs = json.load(open(path, encoding="utf-8"))
     for s in specs:
         W, H = SIZES[s.get("size", "feed")]
-        img = product_slide(s, W, H) if s.get("layout", "product") == "product" else text_slide(s, W, H)
+        layout = s.get("layout", "product")
+        img = {"product": product_slide, "text": text_slide, "cover": cover_slide,
+               "editorial": editorial_slide, "grid": grid_slide}[layout](s, W, H)
         os.makedirs(os.path.dirname(s["out"]) or ".", exist_ok=True)
         img.save(s["out"], "JPEG", quality=90, optimize=True, progressive=False)
         print(s["out"])

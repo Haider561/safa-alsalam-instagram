@@ -313,7 +313,8 @@ def grid_slide(s, W, H):
     y = centered(d, y, wrap(d, s["headline"], f_head, W - 140), f_head, fg, W, 1.1) + 24
     gap, m = 14, 60
     cw = (W - 2 * m - gap) // 2
-    ch = min(int(cw * 1.2), (H - y - 190 - gap) // 2)
+    rows = (min(len(s["items"]), 4) + 1) // 2
+    ch = min(int(cw * (1.2 if rows > 1 else 1.75)), (H - y - 190 - gap * (rows - 1)) // rows)
     f_n = font("Montserrat.ttf", 22, 600)
     for i, item in enumerate(s["items"][:4]):
         x0 = m + (i % 2) * (cw + gap)

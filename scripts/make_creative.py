@@ -7,7 +7,8 @@ Usage:
 spec.json is a list of slides, each:
   {
     "out": "out/2026-12-13-a.jpg",
-    "layout": "product" | "text",
+    "layout": "scene" | "diptych" | "mosaic" | "numbered" | "notes" | "quote" | "shop"
+              (v3, rendered at 2x) or the older "product" | "text" | "cover" | "editorial" | "grid",
     "size": "feed" | "story",          # feed = 1080x1350, story = 1080x1920
     "photo": "https://safaalsalam.com/upload/products/....png",   # product layout
     "headline": "Bold. Floral. Unforgettable.",
@@ -335,15 +336,377 @@ def grid_slide(s, W, H):
 
 
 
+# ---------------------------------------------------------------------------
+# v3 templates. Rendered at 2x (2160 px wide) and scaled down to 1080 px with
+# Lanczos, so type and edges stay crisp after Instagram's own compression.
+# Every template uses real photos only, full-bleed and unblurred.
+# ---------------------------------------------------------------------------
+from PIL import ImageOps
+
+SS = 2  # supersampling factor
+SAND = (226, 208, 182)
+NIGHT = (16, 20, 34)
+
+
+def photo_at(url):
+    img = fetch(url)
+    return img
+
+
+def crop_to(img, w, h, fx=0.5, fy=0.5, zoom=1.0):
+    """Cover-crop with a focus point (fx, fy as 0-1 of the source) and optional zoom."""
+    s = max(w / img.width, h / img.height) * zoom
+    rw, rh = round(img.width * s), round(img.height * s)
+    img = img.resize((rw, rh), Image.LANCZOS)
+    x = min(max(0, int(rw * fx - w / 2)), rw - w)
+    y = min(max(0, int(rh * fy - h / 2)), rh - h)
+    return img.crop((x, y, x + w, y + h))
+
+
+def F(name, px, weight=None):
+    return font(name, int(px), weight)
+
+
+def brand_mark(d, W, y, fg, u, align="center", x=None):
+    f = F("Montserrat.ttf", 21 * u, 600)
+    t = spaced(BRAND)
+    tw = d.textlength(t, font=f)
+    if align == "center":
+        x = (W - tw) / 2
+    elif align == "right":
+        x = W - x - tw
+    d.text((x, y), t, font=f, fill=fg)
+
+
+def soft_band(W, H, y0, y1, color, alpha, fade):
+    """A colour band from y0 to y1 that fades out over `fade` px on both sides."""
+    m = Image.new("L", (1, H), 0)
+    for y in range(H):
+        if y0 <= y <= y1:
+            a = 1.0
+        elif y < y0:
+            a = max(0.0, 1 - (y0 - y) / fade)
+        else:
+            a = max(0.0, 1 - (y - y1) / fade)
+        m.putpixel((0, y), int(alpha * a))
+    layer = Image.new("RGBA", (W, H), color + (0,))
+    layer.putalpha(m.resize((W, H)))
+    return layer
+
+
+def text_block(d, x, y, lines, f, fill, lh, align="left", W=None):
+    for ln in lines:
+        if align == "center":
+            d.text(((W - d.textlength(ln, font=f)) / 2, y), ln, font=f, fill=fill)
+        else:
+            d.text((x, y), ln, font=f, fill=fill)
+        y += lh
+    return y
+
+
+def cta_pill(d, x, y, text, u, fg, bg, align="left", W=None):
+    f = F("Montserrat.ttf", 24 * u, 700)
+    tw = d.textlength(text, font=f)
+    bw, bh = tw + 56 * u, 64 * u
+    if align == "center":
+        x = (W - bw) / 2
+    d.rounded_rectangle([x, y, x + bw, y + bh], radius=bh / 2, fill=bg)
+    d.text((x + 28 * u, y + (bh - 24 * u) / 2 - 3 * u), text, font=f, fill=fg)
+    return y + bh
+
+
+def scene_slide(s, W, H, u):
+    """Full-bleed lifestyle photo, minimal type in one quiet band (top or bottom)."""
+    pos = s.get("text_pos", "bottom")
+    tone = tuple(s.get("tone", (0, 0, 0)))
+    if s.get("panel") and pos == "bottom":
+        # Photo fills the top of the frame and melts into a solid panel, so type never sits on the bottle.
+        ph_h = int(H * s.get("panel_photo", 0.74))
+        shot = crop_to(photo_at(s["photo"]), W, ph_h, *s.get("focus", [0.5, 0.5]), s.get("zoom", 1.0)).convert("RGBA")
+        img = Image.new("RGBA", (W, H), tone + (255,))
+        fade = int(220 * u)
+        m_ = Image.new("L", (1, ph_h), 255)
+        for y in range(ph_h - fade, ph_h):
+            m_.putpixel((0, y), int(255 * (ph_h - y) / fade))
+        shot.putalpha(m_.resize((W, ph_h)))
+        img.alpha_composite(shot, (0, 0))
+    else:
+        img = crop_to(photo_at(s["photo"]), W, H, *s.get("focus", [0.5, 0.5]), s.get("zoom", 1.0)).convert("RGBA")
+    img.alpha_composite(soft_band(W, H, 0, int(90 * u), (0, 0, 0), 90, int(120 * u)))
+    fg = tuple(s.get("fg", CREAM))
+    acc = tuple(s.get("accent", GOLD))
+    m = 90 * u
+    d0 = ImageDraw.Draw(img)
+    f_k = F("Montserrat.ttf", 24 * u, 600)
+    f_h = F("Playfair.ttf", s.get("head_size", 92) * u, 600)
+    f_sub = F("Playfair-Italic.ttf", 40 * u, 400)
+    head = wrap(d0, s.get("headline", ""), f_h, W - 2 * m)
+    sub = wrap(d0, s.get("subline", ""), f_sub, W - 2 * m) if s.get("subline") else []
+    block = (50 * u if s.get("kicker") else 0) + len(head) * f_h.size * 1.08 + (len(sub) * 54 * u + 16 * u if sub else 0) + (96 * u if s.get("cta") else 0)
+    if s.get("headline"):
+        if pos == "top":
+            y0 = 120 * u
+            img.alpha_composite(soft_band(W, H, 0, int(y0 + block), tone, s.get("shade", 150), int(260 * u)))
+        else:
+            y0 = H - 150 * u - block
+            img.alpha_composite(soft_band(W, H, int(y0), H, tone, s.get("shade", 150), int(300 * u)))
+    else:
+        img.alpha_composite(soft_band(W, H, H - int(110 * u), H, tone, s.get("shade", 110), int(160 * u)))
+    d = ImageDraw.Draw(img)
+    al = s.get("align", "left")
+    if s.get("headline"):
+        y = y0
+        if s.get("kicker"):
+            text_block(d, m, y, [spaced(s["kicker"].upper())], f_k, acc, 0, al, W)
+            y += 50 * u
+        y = text_block(d, m, y, head, f_h, fg, f_h.size * 1.08, al, W)
+        if sub:
+            y = text_block(d, m, y + 16 * u, sub, f_sub, fg, 54 * u, al, W)
+        if s.get("cta"):
+            dark_fg = sum(fg) < 300
+            cta_pill(d, m, y + 30 * u, s["cta"], u, CREAM if dark_fg else INK, fg, al, W)
+    if pos == "top" and s.get("headline"):
+        brand_mark(d, W, H - 80 * u, fg, u)
+    else:
+        brand_mark(d, W, 60 * u if s.get("headline") else H - 80 * u, fg, u)
+    if s.get("index"):
+        f_i = F("Montserrat.ttf", 22 * u, 600)
+        d.text((W - m - d.textlength(s["index"], font=f_i), 60 * u), s["index"], font=f_i, fill=fg)
+    return img.convert("RGB")
+
+
+def diptych_slide(s, W, H, u):
+    """Two real photos side by side with labels and one headline: this-or-that, his and hers."""
+    img = Image.new("RGB", (W, H), INK)
+    g = 8 * u
+    cw = (W - g) // 2
+    for i, it in enumerate(s["items"][:2]):
+        ph = crop_to(photo_at(it["photo"]), cw, H, *it.get("focus", [0.5, 0.5]), it.get("zoom", 1.0))
+        img.paste(ph, (i * (cw + g), 0))
+    img = img.convert("RGBA")
+    img.alpha_composite(soft_band(W, H, 0, int(330 * u), (0, 0, 0), 170, int(220 * u)))
+    img.alpha_composite(soft_band(W, H, H - int(170 * u), H, (0, 0, 0), 170, int(200 * u)))
+    d = ImageDraw.Draw(img)
+    d.rectangle([cw, int(360 * u), cw + g, H], fill=GOLD)
+    f_h = F("Playfair.ttf", 96 * u, 700)
+    y = 90 * u
+    if s.get("kicker"):
+        centered(d, y, spaced(s["kicker"].upper()), F("Montserrat.ttf", 24 * u, 600), GOLD, W)
+        y += 52 * u
+    centered(d, y, wrap(d, s["headline"], f_h, W - 160 * u), f_h, CREAM, W, 1.05)
+    f_l = F("Montserrat.ttf", 26 * u, 700)
+    f_n = F("Playfair-Italic.ttf", 44 * u, 400)
+    for i, it in enumerate(s["items"][:2]):
+        cx = i * (cw + g) + cw / 2
+        t = spaced(it.get("label", "").upper())
+        d.text((cx - d.textlength(t, font=f_l) / 2, H - 150 * u), t, font=f_l, fill=GOLD)
+        d.text((cx - d.textlength(it["name"], font=f_n) / 2, H - 105 * u), it["name"], font=f_n, fill=CREAM)
+    if s.get("swipe"):
+        pill(d, W - 60 * u, 40 * u, "SWIPE  →", F("Montserrat.ttf", 22 * u, 600), CREAM, GOLD, anchor_right=True)
+    return img.convert("RGB")
+
+
+def mosaic_slide(s, W, H, u):
+    """Light editorial collage: headline on cream, one large photo and three small ones."""
+    img = Image.new("RGB", (W, H), CREAM)
+    d = ImageDraw.Draw(img)
+    m, g = 60 * u, 14 * u
+    y = 80 * u
+    if s.get("kicker"):
+        centered(d, y, spaced(s["kicker"].upper()), F("Montserrat.ttf", 24 * u, 600), (150, 112, 60), W)
+        y += 54 * u
+    f_h = F("Playfair.ttf", 100 * u, 700)
+    y = centered(d, y, wrap(d, s["headline"], f_h, W - 2 * m), f_h, INK, W, 1.05) + 30 * u
+    items = s["items"]
+    bottom = H - 150 * u
+    avail = bottom - y
+    big_h = int(avail * 0.6)
+    small_h = avail - big_h - g
+    img.paste(crop_to(photo_at(items[0]["photo"]), W - 2 * m, big_h, *items[0].get("focus", [0.5, 0.5])), (m, int(y)))
+    n = len(items) - 1
+    sw = (W - 2 * m - g * (n - 1)) // n
+    for i, it in enumerate(items[1:]):
+        img.paste(crop_to(photo_at(it["photo"]), sw, small_h, *it.get("focus", [0.5, 0.5])), (m + i * (sw + g), int(y + big_h + g)))
+    d = ImageDraw.Draw(img)
+    if s.get("body"):
+        centered(d, H - 125 * u, s["body"], F("Playfair-Italic.ttf", 36 * u, 400), INK, W)
+    brand_mark(d, W, H - 66 * u, (120, 100, 70), u)
+    if s.get("swipe"):
+        pill(d, W - m, H - 140 * u, "SWIPE  →", F("Montserrat.ttf", 22 * u, 600), INK, GOLD, anchor_right=True)
+    return img
+
+
+def numbered_slide(s, W, H, u):
+    """Tip slide: oversized numeral on a solid colour taken from the week's palette."""
+    bg = tuple(s.get("bg", SAND))
+    fg = tuple(s.get("fg", INK))
+    acc = tuple(s.get("accent", (150, 100, 50)))
+    img = Image.new("RGB", (W, H), bg)
+    d = ImageDraw.Draw(img)
+    m = 100 * u
+    f_num = F("Playfair-Italic.ttf", 520 * u, 700)
+    tint = tuple(int(b * 0.86 + a * 0.14) for a, b in zip(acc, bg))
+    d.text((m - 30 * u, 40 * u), s["number"], font=f_num, fill=tint)
+    y = 560 * u
+    if s.get("kicker"):
+        d.text((m, y), spaced(s["kicker"].upper()), font=F("Montserrat.ttf", 24 * u, 700), fill=acc)
+        y += 60 * u
+    f_h = F("Playfair.ttf", 88 * u, 700)
+    y = text_block(d, m, y, wrap(d, s["headline"], f_h, W - 2 * m), f_h, fg, f_h.size * 1.08) + 30 * u
+    d.line([(m, y), (m + 120 * u, y)], fill=acc, width=int(4 * u))
+    y += 50 * u
+    f_b = F("Montserrat.ttf", 36 * u, 400)
+    text_block(d, m, y, wrap(d, s.get("body", ""), f_b, W - 2 * m), f_b, fg, 54 * u)
+    if s.get("photo"):
+        r = 170 * u
+        ph = crop_to(photo_at(s["photo"]), int(2 * r), int(2 * r), *s.get("focus", [0.5, 0.5]), s.get("zoom", 1.0))
+        mask = Image.new("L", ph.size, 0)
+        ImageDraw.Draw(mask).ellipse([0, 0, ph.width - 1, ph.height - 1], fill=255)
+        img.paste(ph, (int(W - m - 2 * r + 20 * u), int(150 * u)), mask)
+    brand_mark(d, W, H - 90 * u, fg, u, "left", m)
+    t = s.get("index", "")
+    f_i = F("Montserrat.ttf", 22 * u, 600)
+    d.text((W - m - d.textlength(t, font=f_i), H - 90 * u), t, font=f_i, fill=fg)
+    return img
+
+
+def notes_slide(s, W, H, u):
+    """Split layout: photo on the left, the notes Safa Alsalam has published on the right."""
+    img = Image.new("RGB", (W, H), CREAM)
+    pw = int(W * 0.46)
+    img.paste(crop_to(photo_at(s["photo"]), pw, H, *s.get("focus", [0.5, 0.5]), s.get("zoom", 1.0)), (0, 0))
+    d = ImageDraw.Draw(img)
+    x = pw + 70 * u
+    y = 150 * u
+    acc = tuple(s.get("accent", (140, 30, 40)))
+    d.text((x, y), spaced(s.get("kicker", "WHAT'S INSIDE").upper()), font=F("Montserrat.ttf", 22 * u, 700), fill=acc)
+    y += 60 * u
+    f_h = F("Playfair.ttf", 84 * u, 700)
+    y = text_block(d, x, y, wrap(d, s["headline"], f_h, W - x - 60 * u), f_h, INK, f_h.size * 1.05) + 40 * u
+    f_n = F("Playfair-Italic.ttf", 46 * u, 400)
+    f_g = F("Montserrat.ttf", 20 * u, 600)
+    for grp in s["groups"]:
+        d.text((x, y), spaced(grp["label"].upper()), font=f_g, fill=(130, 110, 80))
+        y += 44 * u
+        for n in grp["notes"]:
+            d.ellipse([x, y + 22 * u, x + 10 * u, y + 32 * u], fill=acc)
+            d.text((x + 30 * u, y), n, font=f_n, fill=INK)
+            y += 62 * u
+        y += 26 * u
+    if s.get("source"):
+        f_s = F("Montserrat.ttf", 19 * u, 400)
+        text_block(d, x, H - 200 * u, wrap(d, s["source"], f_s, W - x - 60 * u), f_s, (120, 105, 85), 28 * u)
+    brand_mark(d, W, H - 90 * u, INK, u, "left", x)
+    return img
+
+
+def star(d, cx, cy, r, fill):
+    import math
+    pts = []
+    for i in range(10):
+        a = math.pi / 2 + i * math.pi / 5
+        rr = r if i % 2 == 0 else r * 0.45
+        pts.append((cx + rr * math.cos(a), cy - rr * math.sin(a)))
+    d.polygon(pts, fill=fill)
+
+
+def quote_slide(s, W, H, u):
+    """A real customer's review on their own photo, in a frosted card."""
+    base = crop_to(ImageOps.exif_transpose(photo_at(s["photo"])), W, H, *s.get("focus", [0.5, 0.5]), s.get("zoom", 1.0))
+    m = 70 * u
+    f_q = F("Playfair-Italic.ttf", s.get("quote_size", 62) * u, 500)
+    d0 = ImageDraw.Draw(base)
+    q = wrap(d0, "“" + s["quote"] + "”", f_q, W - 2 * m - 120 * u)
+    card_h = int(150 * u + len(q) * f_q.size * 1.22 + 150 * u)
+    y0 = H - m - card_h
+    box = (m, y0, W - m, H - m)
+    region = base.crop(box).filter(ImageFilter.GaussianBlur(30 * u))
+    region = Image.blend(region, Image.new("RGB", region.size, CREAM), 0.78)
+    mask = Image.new("L", region.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, region.width - 1, region.height - 1], radius=int(28 * u), fill=255)
+    base.paste(region, box[:2], mask)
+    d = ImageDraw.Draw(base)
+    x = m + 60 * u
+    y = y0 + 60 * u
+    for i in range(5):
+        star(d, x + 22 * u + i * 52 * u, y + 20 * u, 22 * u, (196, 150, 60))
+    f_v = F("Montserrat.ttf", 20 * u, 700)
+    t = spaced("VERIFIED BUYER")
+    d.text((W - m - 60 * u - d.textlength(t, font=f_v), y + 8 * u), t, font=f_v, fill=(120, 100, 70))
+    y += 80 * u
+    y = text_block(d, x, y, q, f_q, INK, f_q.size * 1.22) + 24 * u
+    f_n = F("Montserrat.ttf", 26 * u, 600)
+    d.text((x, y), s["name"], font=f_n, fill=INK)
+    if s.get("product"):
+        pt = s["product"]
+        d.text((W - m - 60 * u - d.textlength(pt, font=f_n), y), pt, font=f_n, fill=(150, 112, 60))
+    top = base.convert("RGBA")
+    top.alpha_composite(soft_band(W, H, 0, int(110 * u), (0, 0, 0), 120, int(140 * u)))
+    d = ImageDraw.Draw(top)
+    if s.get("kicker"):
+        d.text((m, 56 * u), spaced(s["kicker"].upper()), font=F("Montserrat.ttf", 22 * u, 700), fill=CREAM)
+    brand_mark(d, W, 56 * u, CREAM, u, "right", m)
+    return top.convert("RGB")
+
+
+def shop_slide(s, W, H, u):
+    """End slide that sells: arched product photo, price and three ways to order."""
+    dark = s.get("theme", "light") == "dark"
+    bg, fg = (INK, CREAM) if dark else (CREAM, INK)
+    acc = tuple(s.get("accent", GOLD if dark else (150, 112, 60)))
+    img = Image.new("RGB", (W, H), bg)
+    d = ImageDraw.Draw(img)
+    aw, ah = int(560 * u), int(700 * u)
+    ax, ay = (W - aw) // 2, int(110 * u)
+    ph = crop_to(photo_at(s["photo"]), aw, ah, *s.get("focus", [0.5, 0.5]), s.get("zoom", 1.0))
+    mask = Image.new("L", (aw, ah), 0)
+    md = ImageDraw.Draw(mask)
+    md.ellipse([0, 0, aw - 1, aw - 1], fill=255)
+    md.rectangle([0, aw // 2, aw - 1, ah - 1], fill=255)
+    img.paste(ph, (ax, ay), mask)
+    d.arc([ax - 16 * u, ay - 16 * u, ax + aw + 16 * u, ay + aw + 16 * u], 180, 360, fill=acc, width=int(3 * u))
+    y = ay + ah + 50 * u
+    f_h = F("Playfair.ttf", 76 * u, 700)
+    y = centered(d, y, wrap(d, s["headline"], f_h, W - 160 * u), f_h, fg, W, 1.08) + 6 * u
+    if s.get("price"):
+        y = centered(d, y, s["price"], F("Playfair-Italic.ttf", 44 * u, 400), acc, W) + 26 * u
+    f_o = F("Montserrat.ttf", 26 * u, 600)
+    opts = s.get("order", ["Tap the link in our bio", "DM us “ORDER”", "safaalsalam.com"])
+    line = "   ·   ".join(opts)
+    if d.textlength(line, font=f_o) > W - 140 * u:
+        for o in opts:
+            y = centered(d, y, o, f_o, fg, W, 1.5)
+    else:
+        centered(d, y, line, f_o, fg, W)
+    brand_mark(d, W, H - 80 * u, fg, u)
+    if s.get("save"):
+        pill(d, 60 * u, 40 * u, "SAVE FOR LATER", F("Montserrat.ttf", 22 * u, 600), fg, acc)
+    return img
+
+
+V3 = {"scene": scene_slide, "diptych": diptych_slide, "mosaic": mosaic_slide,
+      "numbered": numbered_slide, "notes": notes_slide, "quote": quote_slide, "shop": shop_slide}
+
+
+def save_jpeg(img, out):
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    # 4:4:4 chroma and high quality keep thin gold type clean after Instagram re-encodes.
+    img.save(out, "JPEG", quality=95, subsampling=0, optimize=True)
+
+
 def main(path):
     specs = json.load(open(path, encoding="utf-8"))
     for s in specs:
         W, H = SIZES[s.get("size", "feed")]
         layout = s.get("layout", "product")
-        img = {"product": product_slide, "text": text_slide, "cover": cover_slide,
-               "editorial": editorial_slide, "grid": grid_slide}[layout](s, W, H)
-        os.makedirs(os.path.dirname(s["out"]) or ".", exist_ok=True)
-        img.save(s["out"], "JPEG", quality=90, optimize=True, progressive=False)
+        if layout in V3:
+            big = V3[layout](s, W * SS, H * SS, SS)
+            img = big.resize((W, H), Image.LANCZOS)
+            img = img.filter(ImageFilter.UnsharpMask(radius=1.2, percent=40, threshold=2))
+        else:
+            img = {"product": product_slide, "text": text_slide, "cover": cover_slide,
+                   "editorial": editorial_slide, "grid": grid_slide}[layout](s, W, H)
+        save_jpeg(img, s["out"])
         print(s["out"])
 
 

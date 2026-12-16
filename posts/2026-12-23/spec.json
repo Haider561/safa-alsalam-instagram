@@ -1,0 +1,19 @@
+[
+ {"out":"posts/2026-12-23/SA-20261223-1_1.jpg","layout":"scene",
+  "photo":"https://safaalsalam.com/upload/categories/1790489530_jtKXtRti.jpg",
+  "tone":[30,14,4],"shade":200,"kicker":"Shaadi gift guide",
+  "headline":"Gifting perfume? Do it like this.","index":"01 / 04","focus":[0.25,0.5]},
+ {"out":"posts/2026-12-23/SA-20261223-1_2.jpg","layout":"scene",
+  "photo":"https://safaalsalam.com/upload/galleries/1790872947_UL7Yq62l.jpeg",
+  "tone":[70,30,55],"panel":true,"kicker":"Tip one",
+  "headline":"Match their mood, not your taste",
+  "subline":"Fresh, floral or bold: think about how they like to feel","index":"02 / 04","focus":[0.5,0.55]},
+ {"out":"posts/2026-12-23/SA-20261223-1_3.jpg","layout":"scene",
+  "photo":"https://safaalsalam.com/upload/site_infos/1790872563_CXLMkG2u.jpeg",
+  "tone":[24,26,30],"panel":true,"kicker":"Tip two",
+  "headline":"Keep the box. Add a note.",
+  "subline":"The box is part of the gift. A short handwritten line makes it unforgettable","index":"03 / 04","focus":[0.5,0.5]},
+ {"out":"posts/2026-12-23/SA-20261223-1_4.jpg","layout":"shop",
+  "photo":"https://safaalsalam.com/upload/products/1790714397_636D1DBz.png",
+  "headline":"Gift pick: Lady Voilet","price":"PKR 1,899","save":true}
+]

@@ -1,0 +1,21 @@
+[
+ {
+  "out": "posts/2026-12-24/SA-20261224-1.jpg",
+  "layout": "scene",
+  "photo": "https://safaalsalam.com/upload/products/1790713202_IFUw7WZq.png",
+  "text_pos": "top",
+  "tone": [
+   40,
+   20,
+   8
+  ],
+  "shade": 190,
+  "kicker": "Winter mornings",
+  "headline": "Fog outside. Flora Rose inside.",
+  "focus": [
+   0.5,
+   1.0
+  ],
+  "head_size": 84
+ }
+]
